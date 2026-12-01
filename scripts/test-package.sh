@@ -24,6 +24,8 @@ fi
 fixtures="$(cd "$(dirname "${BASH_SOURCE[0]}")/fixtures" && pwd -P)"
 
 export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_ANALYTICS=1
+# Keep shared test dependencies (including Brew's Python) between uninstall and reinstall.
+export HOMEBREW_NO_AUTOREMOVE=1
 unset GLADE_HOME GLADE_ROOT GLADE_VSCODE_VSIX GLADE_ALLOW_PROJECT_TOOLCHAIN GLADE_UPDATE_ALLOW_SHELL GLADE_NODE
 brew_version="$(brew --version)"
 brew_major="$(awk 'NR == 1 {split($2, version, "."); print version[1]}' <<< "$brew_version")"
@@ -139,6 +141,14 @@ report = json.loads(Path(sys.argv[1]).read_text())
 assert report["ok"] is True, report
 assert Path(report["path"]).resolve(strict=True) == Path(sys.argv[2]).resolve(strict=True), report
 PY
+}
+
+assert_macos_target() {
+  if [[ "$(uname -s)" == Darwin ]]; then
+    local minos
+    minos="$(otool -l "$1" | awk '$1 == "minos" {print $2}')"
+    [[ "$minos" == 15.0 ]] || die "expected Mach-O minos 15.0, got: $minos"
+  fi
 }
 
 smoke_apex() {
@@ -369,6 +379,7 @@ cd "$tmp"
 echo "Install the previous Formula"
 brew install "$formula"
 old_keg="$(keg_path)"
+assert_macos_target "$old_keg/libexec/bin/glade"
 if [[ "${BOOTSTRAP:-false}" == true ]]; then
   old_version=0.3.18
 else
@@ -397,10 +408,16 @@ if [[ -z "$candidate" ]]; then
   audit_formula
   brew test "$formula"
   share="$old_keg/libexec/share/glade"
+  [[ -r "$share/.install.lock" ]] || die "rehearsal is missing a readable install lock"
+  read_only_share="$share"
+  chmod -R a-w "$share"
+  [[ ! -w "$share" ]] || die "toolchain remained writable"
   assert_root "$share" "$cli"
   smoke_apex
   smoke_lwc
   smoke_vsix
+  chmod -R u+w "$share"
+  read_only_share=
   brew uninstall "$formula"
   assert_state
   check_conflict
@@ -441,11 +458,7 @@ version="$(stable_version)"
 assert_version "$cli" "$version"
 assert_version "$binary" "$version"
 assert_root "$share" "$cli"
-if [[ "$(uname -s)" == Darwin ]]; then
-  otool -l "$binary" > "$tmp/macho.txt"
-  minos="$(awk '$1 == "minos" {print $2}' "$tmp/macho.txt")"
-  [[ "$minos" == 15.0 ]] || die "expected Mach-O minos 15.0, got: $minos"
-fi
+assert_macos_target "$binary"
 
 # A complete shell-installed tree in the user share must not win over the keg.
 mv "$tmp/stale-shell" "$tmp/data/glade"

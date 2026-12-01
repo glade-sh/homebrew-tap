@@ -325,6 +325,16 @@ class FormulaTests(unittest.TestCase):
         with self.assertRaisesRegex(updater.UpdateError, "must match"):
             updater.check(self.rehearsal)
 
+    def test_check_current_rejects_release_that_changed_during_package_tests(self):
+        self.formula.parent.mkdir()
+        base = updater.parse_formula(self.rehearsal.read_bytes())
+        self.formula.write_bytes(base.render(self.next))
+        updater.check(self.rehearsal, verify_assets=False)
+        self.stable.return_value = Publication("v0.3.20").release, b"new stable"
+        with self.assertRaisesRegex(updater.UpdateError, "must match"):
+            updater.check(self.rehearsal, verify_assets=False)
+        self.verify.assert_not_called()
+
     def test_check_allows_same_release_revision(self):
         self.formula.parent.mkdir()
         base_path = self.rehearsal.with_name("base.rb")

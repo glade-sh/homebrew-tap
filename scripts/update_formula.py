@@ -436,7 +436,7 @@ def update():
     print(f"Updated Formula/glade-cli.rb to {release.version}")
 
 
-def check(base_path):
+def check(base_path, *, verify_assets=True):
     base = parse_formula(base_path.read_bytes())
     candidate_bytes = FORMULA.read_bytes()
     candidate = parse_formula(candidate_bytes)
@@ -449,8 +449,11 @@ def check(base_path):
         require(candidate_bytes == base.render(release),
                 "formula update must match the generated stable fields and reset any revision")
     require(candidate.release == release, "formula fields disagree with the release manifest")
-    verify_release(release, contents)
-    print(f"Verified Formula/glade-cli.rb for {release.version}")
+    if verify_assets:
+        verify_release(release, contents)
+        print(f"Verified Formula/glade-cli.rb for {release.version}")
+    else:
+        print(f"Formula/glade-cli.rb still matches {release.version}")
 
 
 def verify_rehearsal():
@@ -474,14 +477,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--check", action="store_true", help="verify Formula/glade-cli.rb against a base formula")
+    modes.add_argument("--check-current", action="store_true",
+                       help="compare an already verified formula against current release metadata")
     modes.add_argument("--verify-rehearsal", action="store_true", help=f"verify the pinned {FLOOR} rehearsal")
     parser.add_argument("--base", type=Path, help="formula file from main or the rehearsal")
     args = parser.parse_args()
-    if args.check != (args.base is not None):
-        parser.error("--base is required with --check and only valid with --check")
+    if (args.check or args.check_current) != (args.base is not None):
+        parser.error("--base is required with --check or --check-current")
     try:
-        if args.check:
-            check(args.base)
+        if args.check or args.check_current:
+            check(args.base, verify_assets=args.check)
         elif args.verify_rehearsal:
             verify_rehearsal()
         else:
