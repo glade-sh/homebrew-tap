@@ -1,6 +1,12 @@
+# frozen_string_literal: true
+
+# Installs the Glade CLI from the stable release archive for this platform.
 class GladeCli < Formula
   desc "Local Apex development and testing CLI"
   homepage "https://glade.sh"
+  license "Apache-2.0"
+
+  # Keep the platform-specific archive URLs together in the stable spec.
   # BEGIN GLADE RELEASE
   stable do
     version "0.3.18"
@@ -26,7 +32,6 @@ class GladeCli < Formula
     end
   end
   # END GLADE RELEASE
-  license "Apache-2.0"
 
   depends_on "node@24"
 
@@ -45,11 +50,13 @@ class GladeCli < Formula
     (libexec/"bin/install-method").write "homebrew\n"
 
     root = libexec/"share/glade"
-    node_dir = Formula["node@24"].opt_bin
+    node_dir = formula_opt_bin("node@24")
+    node = (node_dir/"node").to_s.shellescape
+    binary = (libexec/"bin/glade").to_s.shellescape
     launcher = <<~SH
       #!/bin/sh
       [ -n "${GLADE_ROOT:-}" ] || GLADE_ROOT=#{root.to_s.shellescape}
-      [ -n "${GLADE_NODE:-}" ] || GLADE_NODE=#{(node_dir/"node").to_s.shellescape}
+      [ -n "${GLADE_NODE:-}" ] || GLADE_NODE=#{node}
       export GLADE_ROOT GLADE_NODE
       export GLADE_VSCODE_VSIX="${GLADE_VSCODE_VSIX:-$GLADE_ROOT/editor/vscode-glade.vsix}"
     SH
@@ -64,12 +71,12 @@ class GladeCli < Formula
       SH
     end
 
-    launcher += "exec #{(libexec/"bin/glade").to_s.shellescape} \"$@\"\n"
+    launcher += "exec #{binary} \"$@\"\n"
     bin.mkpath
     (bin/"glade").write launcher
     (bin/"glade").chmod 0755
 
-    generate_completions_from_executable(bin/"glade", "completion", shells: [:bash, :zsh, :fish])
+    generate_completions_from_executable(bin/"glade", "completion")
   end
 
   def caveats

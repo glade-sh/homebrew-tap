@@ -322,6 +322,13 @@ init_project() {
   run_glade "$cli" init --project "$project" --yes --force
 }
 
+audit_formula() {
+  # This archive-only tap groups platform URLs in a stable block without a head spec.
+  local layout_cop=FormulaAudit/ComponentsRedundancy
+  brew style --except-cops "$layout_cop" "$formula"
+  brew audit --formula --except-cops "$layout_cop" "$formula"
+}
+
 if $public; then
   tap=glade-sh/tap
   formula="$tap/glade-cli"
@@ -387,8 +394,7 @@ cp -R "$tmp/home/.glade/plugins" "$tmp/state/plugins"
 run_glade "$cli" plugins list | grep -F 'package-smoke 1.0.0'
 
 if [[ -z "$candidate" ]]; then
-  brew style "$formula"
-  brew audit --formula "$formula"
+  audit_formula
   brew test "$formula"
   share="$old_keg/libexec/share/glade"
   assert_root "$share" "$cli"
@@ -407,9 +413,7 @@ fi
 echo "Audit and upgrade to the candidate"
 cp "$candidate" "$tap_dir/Formula/glade-cli.rb"
 commit_tap "$tap_dir" "Candidate Glade Formula"
-brew style "$formula"
-# Audit the Formula as a third-party tap.
-brew audit --formula "$formula"
+audit_formula
 brew outdated --json=v2 "$formula" > "$tmp/outdated.json"
 python3 - "$tmp/outdated.json" "$formula" "${old_keg##*/}" <<'PY'
 import json
