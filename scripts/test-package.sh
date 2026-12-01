@@ -2,6 +2,7 @@
 # Run on an isolated Homebrew runner. Supply only the baseline to rehearse
 # the initial formula, or supply a candidate to exercise an actual upgrade.
 set -euo pipefail
+umask 022
 
 die() {
   printf 'package test: %s\n' "$*" >&2
@@ -303,7 +304,7 @@ RUBY
   if brew install "$formula" > "$tmp/conflict.log" 2>&1; then
     die "glade-cli installed while glade was linked"
   fi
-  cat "$tmp/conflict.log"
+  sed 's/^/  /' "$tmp/conflict.log"
   grep -q 'conflicting formulae are installed' "$tmp/conflict.log"
   grep -Eq 'brew unlink (homebrew/core/)?glade([[:space:]`]|$)' "$tmp/conflict.log"
   [[ "$("$cli")" == "core glade stand-in" ]] || die "the failed installation replaced glade"
@@ -325,8 +326,8 @@ PY
   if HOMEBREW_CACHE="$tmp/bad-cache" brew install "$formula" > "$tmp/checksum.log" 2>&1; then
     die "Homebrew accepted a deliberately wrong checksum"
   fi
-  cat "$tmp/checksum.log"
-  grep -Eiq 'SHA.?256.*mismatch|checksum.*mismatch' "$tmp/checksum.log"
+  sed 's/^/  /' "$tmp/checksum.log"
+  grep -Eiq 'SHA.?256.*mismatch|checksum.*mismatch|reports different checksum:' "$tmp/checksum.log"
   [[ ! -e "$cli" && ! -L "$cli" ]] || die "checksum failure left Glade linked"
 }
 
@@ -435,7 +436,9 @@ echo "Audit and upgrade to the candidate"
 cp "$candidate" "$tap_dir/Formula/glade-cli.rb"
 commit_tap "$tap_dir" "Candidate Glade Formula"
 audit_formula
-brew outdated --json=v2 "$formula" > "$tmp/outdated.json"
+outdated_status=0
+brew outdated --json=v2 "$formula" > "$tmp/outdated.json" || outdated_status=$?
+[[ "$outdated_status" == 1 ]] || die "expected brew outdated to report an upgrade"
 python3 - "$tmp/outdated.json" "$formula" "${old_keg##*/}" <<'PY'
 import json
 import sys
