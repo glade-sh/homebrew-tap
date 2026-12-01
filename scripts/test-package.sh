@@ -346,11 +346,10 @@ audit_formula() {
   brew audit --formula --except-cops "$layout_cop" "$formula"
 }
 
-# The hosted Intel image links framework Python into the Brew prefix. Node's
-# source build uses Brew's opt path, so leave the framework links in place.
-if [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_OS:-}" == macOS && "${RUNNER_ARCH:-}" == X64 &&
-      -L "$brew_prefix/bin/python3.13" &&
-      "$(readlink "$brew_prefix/bin/python3.13")" == /Library/Frameworks/Python.framework/Versions/3.13/bin/python3.13 ]]; then
+# Hosted Intel images can link framework Python into Brew's prefix. Prepare
+# Node's source-build dependency at its opt path without altering those links.
+if [[ "${GITHUB_ACTIONS:-}" == true && "$(uname -s)" == Darwin && "$(uname -m)" == x86_64 ]]; then
+  echo "Prepare Brew's Python for the Intel Node source build"
   brew install --skip-link python@3.13
   "$(brew --prefix python@3.13)/bin/python3.13" --version
 fi
