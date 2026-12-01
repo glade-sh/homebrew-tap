@@ -1,0 +1,116 @@
+name: Update formula
+
+on:
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update-formula
+  cancel-in-progress: false
+
+jobs:
+  update:
+    if: github.repository == 'glade-sh/homebrew-tap' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Verify stable release and prepare formula
+        id: formula
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/update_formula.py
+          if [[ -f Formula/glade-cli.rb ]]; then
+            git add --intent-to-add -- Formula/glade-cli.rb
+          fi
+          if git diff --quiet -- Formula/glade-cli.rb; then
+            echo 'changed=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create a tap-scoped GitHub App token
+        if: steps.formula.outputs.changed == 'true'
+        id: app
+        uses: actions/create-github-app-token@f8d387b68d61c58ab83c6c016672934102569859 # v3.0.0
+        with:
+          app-id: ${{ vars.TAP_APP_ID }}
+          private-key: ${{ secrets.TAP_APP_PRIVATE_KEY }}
+          owner: glade-sh
+          repositories: homebrew-tap
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Publish formula update for review
+        if: steps.formula.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+        run: |
+          set -euo pipefail
+          repo=glade-sh/homebrew-tap
+          branch=automation/update-formula
+          main_ref=refs/heads/main
+          bot_ref="refs/heads/$branch"
+          base="$(git rev-parse HEAD)"
+          bot="${APP_SLUG}[bot]"
+          bot_id="$(gh api --hostname github.com "users/$bot" --jq .id)"
+          git config user.name "$bot"
+          git config user.email "${bot_id}+$bot@users.noreply.github.com"
+          git add -- Formula/glade-cli.rb
+          test "$(git diff --cached --name-only)" = Formula/glade-cli.rb
+          git commit -m 'Update Glade CLI formula for the stable release'
+
+          # Only reuse our own single-file bot branch and protect its observed tip
+          # with an explicit lease, including when creating the branch.
+          bot_tip="$(git ls-remote --refs origin "$bot_ref" | cut -f1)"
+          push_needed=true
+          if [[ -n "$bot_tip" ]]; then
+            commit="$(gh api --hostname github.com "repos/$repo/commits/$bot_tip")"
+            jq -e --arg bot "$bot" '
+              .author.login == $bot and .committer.login == $bot and
+              (.parents | length == 1) and ([.files[].filename] == ["Formula/glade-cli.rb"])
+            ' <<< "$commit" >/dev/null
+            previous_parent="$(jq -r '.parents[0].sha' <<< "$commit")"
+            if [[ "$previous_parent" == "$base" ]]; then
+              git fetch --no-tags --depth=1 origin "$bot_ref"
+              test "$(git rev-parse FETCH_HEAD)" = "$bot_tip"
+              if git diff --quiet "$bot_tip" HEAD; then
+                push_needed=false
+              fi
+            fi
+          fi
+
+          open_prs="$(gh pr list --repo "$repo" --state open --head "$branch" \
+            --json baseRefName,isCrossRepository --limit 100)"
+          jq -e '[.[] | select(.isCrossRepository == false)] |
+            length <= 1 and all(.[]; .baseRefName == "main")' <<< "$open_prs" >/dev/null
+
+          # Check both authorities again after all release verification and
+          # before updating the branch. Required CI also checks the release.
+          env -u GH_TOKEN python3 -B -c 'import sys; sys.path.insert(0, "scripts"); from update_formula import require_fresh_formula; require_fresh_formula()'
+          if [[ "$(git ls-remote --refs origin "$main_ref" | cut -f1)" != "$base" ]]; then
+            echo 'Tap main changed during verification. Retry from current main.' >&2
+            exit 1
+          fi
+          if [[ "$push_needed" == true ]]; then
+            git -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
+              push --force-with-lease="$bot_ref:$bot_tip" origin "HEAD:$bot_ref"
+          elif [[ "$(git ls-remote --refs origin "$bot_ref" | cut -f1)" != "$bot_tip" ]]; then
+            echo 'The bot branch changed during verification. Retry.' >&2
+            exit 1
+          fi
+          if jq -e 'all(.[]; .isCrossRepository)' <<< "$open_prs" >/dev/null; then
+            gh pr create --repo "$repo" --base main --head "$branch" \
+              --title 'Update Glade CLI formula for the stable release' \
+              --body 'Updates the Glade CLI formula using the stable download manifest, immutable GitHub release checksums, and verified archive attestations.'
+          fi

@@ -1,0 +1,3 @@
+project:
+  root: .
+  packageDirs: [force-app]
