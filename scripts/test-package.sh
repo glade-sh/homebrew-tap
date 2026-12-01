@@ -349,6 +349,11 @@ audit_formula() {
 # Hosted Intel images can link framework Python into Brew's prefix. Prepare
 # Node's source-build dependency at its opt path without altering those links.
 if [[ "${GITHUB_ACTIONS:-}" == true && "$(uname -s)" == Darwin && "$(uname -m)" == x86_64 ]]; then
+  # The hosted image's OpenSSL 1.1 executable can block the OpenSSL 3 dependency.
+  legacy_openssl="$brew_prefix/bin/openssl"
+  if [[ -L "$legacy_openssl" && "$legacy_openssl" -ef "$brew_prefix/opt/openssl@1.1/bin/openssl" ]]; then
+    mv "$legacy_openssl" "$tmp/openssl-runner-link"
+  fi
   echo "Prepare Brew's Python for the Intel Node source build"
   brew install --skip-link python@3.13
   "$(brew --prefix python@3.13)/bin/python3.13" --version
