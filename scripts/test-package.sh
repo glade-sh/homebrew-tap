@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # Run on an isolated Homebrew runner. Supply only the baseline to rehearse
 # the initial formula, or supply a candidate to exercise an actual upgrade.
-set -euo pipefail
+set -Eeuo pipefail
 umask 022
 
 die() {
   printf 'package test: %s\n' "$*" >&2
   exit 1
 }
+
+trap 'printf "package test: line %s exited with status %s\n" "$LINENO" "$?" >&2' ERR
 
 [[ $# == 1 || $# == 2 ]] || die "usage: $0 <base Formula> [candidate Formula] | --public"
 public=false
@@ -344,13 +346,27 @@ audit_formula() {
   brew audit --formula --except-cops "$layout_cop" "$formula"
 }
 
+# The hosted Intel image links framework Python into the Brew prefix. Node's
+# source build uses Brew's opt path, so leave the framework links in place.
+if [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_OS:-}" == macOS && "${RUNNER_ARCH:-}" == X64 &&
+      -L "$brew_prefix/bin/python3.13" &&
+      "$(readlink "$brew_prefix/bin/python3.13")" == /Library/Frameworks/Python.framework/Versions/3.13/bin/python3.13 ]]; then
+  brew install --skip-link python@3.13
+  "$(brew --prefix python@3.13)/bin/python3.13" --version
+fi
+
 if $public; then
   tap=glade-sh/tap
   formula="$tap/glade-cli"
   standin="$tap/glade"
   cd "$tmp"
+  tap_dir="$(brew --repo "$tap")"
+  [[ ! -e "$tap_dir" && ! -L "$tap_dir" ]] || die "public tap must start untapped"
   brew tap "$tap"
   tapped=true
+  origin="$(git -C "$tap_dir" config --local --get remote.origin.url)"
+  [[ "${origin%.git}" == https://github.com/glade-sh/homebrew-tap ]] ||
+    die "unexpected public tap origin: $origin"
   if ((brew_major >= 6)); then
     brew trust --formula "$formula"
     trusted=true

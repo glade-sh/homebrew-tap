@@ -78,6 +78,9 @@ jobs:
           path: package-base
           persist-credentials: false
       - uses: Homebrew/actions/setup-homebrew@b4c226ae32acab42c7c2c0745ad224a1e9958022
+        env:
+          # Keep the candidate and previous revision checkouts in the workspace.
+          GITHUB_ACTIONS_HOMEBREW_SELF_HOSTED: "1"
         with:
           stable: true
           brew-gh-api-token: ""
@@ -150,7 +153,15 @@ jobs:
       - name: Require the published formula
         run: test -s Formula/glade-cli.rb
       - uses: Homebrew/actions/setup-homebrew@b4c226ae32acab42c7c2c0745ad224a1e9958022
+        env:
+          # Keep the action's setup tap separate from the workflow checkout.
+          GITHUB_ACTIONS_HOMEBREW_SELF_HOSTED: "1"
         with:
           stable: true
           brew-gh-api-token: ""
-      - run: scripts/test-package.sh --public
+      - name: Install from the public tap
+        run: |
+          set -euo pipefail
+          brew untap glade-sh/tap
+          brew untrust --tap glade-sh/tap
+          scripts/test-package.sh --public
