@@ -61,7 +61,7 @@ jobs:
     needs: provenance
     runs-on: ${{ matrix.runner }}
     # Intel macOS builds Node and its dependencies from source.
-    timeout-minutes: ${{ matrix.runner == 'macos-15-intel' && 240 || 90 }}
+    timeout-minutes: ${{ matrix.runner == 'macos-15-intel' && 330 || 90 }}
     strategy:
       fail-fast: false
       matrix:
@@ -141,7 +141,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     name: Public install (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: ${{ matrix.runner == 'macos-15-intel' && 240 || 90 }}
+    timeout-minutes: ${{ matrix.runner == 'macos-15-intel' && 330 || 90 }}
     strategy:
       fail-fast: false
       matrix:
