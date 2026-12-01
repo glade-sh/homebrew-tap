@@ -78,8 +78,8 @@ SHA-256 on install.
 The v0.3.18 formula under `rehearsal/` supplies the initial upgrade baseline.
 When launching, publish only after a stable release recognizes Homebrew
 ownership and the candidate passes the native upgrade matrix. After merge,
-check installation from outside the tap checkout and rerun the updater to
-confirm it reports no change.
+dispatch `package.yml` on `main` to verify a clean install from the public tap.
+Rerun the updater to confirm it reports no change.
 
 Keep a failing formula PR unmerged. For a packaging defect in a merged formula,
 increment its Homebrew `revision` and verify the upgrade. For an upstream

@@ -1,0 +1,167 @@
+name: Package
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  provenance:
+    if: github.event_name == 'pull_request'
+    name: Formula provenance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      attestations: read
+      checks: read
+      contents: read
+    outputs:
+      base_sha: ${{ steps.base.outputs.sha }}
+      bootstrap: ${{ steps.base.outputs.bootstrap }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - name: Select the previous Formula from current main
+        id: base
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
+          main_sha="$(git rev-parse refs/remotes/origin/main)"
+          echo "sha=$main_sha" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/base/Formula"
+          if git cat-file -e "$main_sha:Formula/glade-cli.rb"; then
+            git show "$main_sha:Formula/glade-cli.rb" > "$RUNNER_TEMP/base/Formula/glade-cli.rb"
+            echo "bootstrap=false" >> "$GITHUB_OUTPUT"
+          else
+            cp rehearsal/glade-cli.rb "$RUNNER_TEMP/base/Formula/glade-cli.rb"
+            echo "bootstrap=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Verify Formula provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BOOTSTRAP: ${{ steps.base.outputs.bootstrap }}
+        run: |
+          set -euo pipefail
+          if [[ "$BOOTSTRAP" == true ]]; then
+            python3 scripts/update_formula.py --verify-rehearsal
+            if [[ ! -f Formula/glade-cli.rb ]]; then
+              exit 0
+            fi
+          fi
+          test -s Formula/glade-cli.rb
+          python3 scripts/update_formula.py --check --base "$RUNNER_TEMP/base/Formula/glade-cli.rb"
+
+  package:
+    name: Package (${{ matrix.runner }})
+    needs: provenance
+    runs-on: ${{ matrix.runner }}
+    # Intel macOS builds Node and its dependencies from source.
+    timeout-minutes: ${{ matrix.runner == 'macos-15-intel' && 330 || 90 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel, ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - name: Check out the verified base revision
+        if: needs.provenance.outputs.bootstrap == 'false'
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ needs.provenance.outputs.base_sha }}
+          path: package-base
+          persist-credentials: false
+      - uses: Homebrew/actions/setup-homebrew@b4c226ae32acab42c7c2c0745ad224a1e9958022
+        env:
+          # Keep the candidate and previous revision checkouts in the workspace.
+          GITHUB_ACTIONS_HOMEBREW_SELF_HOSTED: "1"
+        with:
+          stable: true
+          brew-gh-api-token: ""
+      - name: Test the Homebrew package
+        env:
+          BOOTSTRAP: ${{ needs.provenance.outputs.bootstrap }}
+        run: |
+          set -euo pipefail
+          if [[ "$BOOTSTRAP" == true ]]; then
+            base=rehearsal/glade-cli.rb
+          else
+            base=package-base/Formula/glade-cli.rb
+          fi
+          if [[ "$BOOTSTRAP" == true && ! -f Formula/glade-cli.rb ]]; then
+            scripts/test-package.sh "$base"
+            exit 0
+          fi
+          scripts/test-package.sh "$base" Formula/glade-cli.rb
+
+  package-tests:
+    name: Package tests
+    if: always() && github.event_name == 'pull_request'
+    needs: [provenance, package]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Require provenance and every matrix result
+        env:
+          PROVENANCE: ${{ needs.provenance.result }}
+          MATRIX: ${{ needs.package.result }}
+        run: |
+          if [[ "$PROVENANCE" != success || "$MATRIX" != success ]]; then
+            echo "::error::Formula provenance: $PROVENANCE. Package matrix: $MATRIX."
+            exit 1
+          fi
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - name: Recheck the verified formula against main and the stable channel
+        env:
+          BASE_SHA: ${{ needs.provenance.outputs.base_sha }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
+          test "$(git rev-parse refs/remotes/origin/main)" = "$BASE_SHA"
+          if [[ -f Formula/glade-cli.rb ]]; then
+            base="$RUNNER_TEMP/prior-formula.rb"
+            if git cat-file -e "$BASE_SHA:Formula/glade-cli.rb"; then
+              git show "$BASE_SHA:Formula/glade-cli.rb" > "$base"
+            else
+              cp rehearsal/glade-cli.rb "$base"
+            fi
+            python3 scripts/update_formula.py --check-current --base "$base"
+          fi
+
+  public-install:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    name: Public install (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ matrix.runner == 'macos-15-intel' && 330 || 90 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel, ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - name: Require the published formula
+        run: test -s Formula/glade-cli.rb
+      - uses: Homebrew/actions/setup-homebrew@b4c226ae32acab42c7c2c0745ad224a1e9958022
+        env:
+          # Keep the action's setup tap separate from the workflow checkout.
+          GITHUB_ACTIONS_HOMEBREW_SELF_HOSTED: "1"
+        with:
+          stable: true
+          brew-gh-api-token: ""
+      - name: Install from the public tap
+        run: |
+          set -euo pipefail
+          brew untap glade-sh/tap
+          brew untrust --tap glade-sh/tap
+          scripts/test-package.sh --public
