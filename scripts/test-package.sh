@@ -183,6 +183,10 @@ smoke_lwc() {
     printf '#!/bin/sh\nexit 97\n' > "$tmp/node-shadow/node"
     chmod +x "$tmp/node-shadow/node"
     server_env+=("PATH=$tmp/node-shadow:$brew_prefix/bin:$PATH")
+  else
+    # Exercise the rehearsal launcher's Node fallback without runner-provided Node.
+    mkdir "$tmp/empty-bin"
+    server_env+=("PATH=$tmp/empty-bin")
   fi
   # Start the binary through the package entrypoint and retain the actual server PID.
   "${server_env[@]}" "$cli" dev lwc --project "$project" --addr 127.0.0.1:0 \
@@ -207,9 +211,9 @@ assert re.fullmatch(r"http://127\.0\.0\.1:[1-9]\d*", url), url
 print(url)
 PY
 )"
-  if ! curl --noproxy '*' -fsS --max-time 90 -H 'X-Glade-Client: 1' \
+  if ! curl --noproxy '*' -sS --fail-with-body --max-time 90 -H 'X-Glade-Client: 1' \
     "$url/lightning/modules/c/packageBadge/packageBadge.js" > "$tmp/compiled.js"; then
-    cat "$log" >&2
+    cat "$tmp/compiled.js" "$log" >&2
     die "dev lwc failed to serve the compiled fixture"
   fi
   grep -q 'registerComponent' "$tmp/compiled.js"

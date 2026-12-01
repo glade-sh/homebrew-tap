@@ -2,6 +2,7 @@ import copy
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -230,6 +231,19 @@ class ReleaseTests(unittest.TestCase):
                 updater.UpdateError, "downloaded archive checksum"):
             updater.verify_release(*updater.stable_release())
         attest.assert_not_called()
+
+
+class RequestTests(unittest.TestCase):
+    def test_workflow_token_goes_only_to_public_glade_api(self):
+        urls = (f"{updater.API}/releases/tags/{BASELINE}",
+                updater.version_url(BASELINE, "release-manifest.json"),
+                updater.github_release_url(BASELINE, "SHA256SUMS.txt"))
+        with patch.dict(os.environ, {"GH_TOKEN": "test-token"}), patch.object(updater, "build_opener") as opener:
+            for url in urls:
+                updater.open_url(url)
+        requests = [call.args[0] for call in opener.return_value.open.call_args_list]
+        self.assertEqual(requests[0].get_header("Authorization"), "Bearer test-token")
+        self.assertTrue(all(not request.has_header("Authorization") for request in requests[1:]))
 
 
 class FormulaTests(unittest.TestCase):

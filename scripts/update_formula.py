@@ -132,6 +132,8 @@ def open_url(url):
     if url.startswith(API + "/"):
         headers.update({"Accept": "application/vnd.github+json",
                         "X-GitHub-Api-Version": "2022-11-28"})
+        if token := os.environ.get("GH_TOKEN"):
+            headers["Authorization"] = f"Bearer {token}"
     return build_opener(ReleaseRedirects()).open(Request(url, headers=headers), timeout=60)
 
 
